@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "the-box"
+version = "0.1.0"
+description = "A bounded-lifetime agent experiment harness with a clock, drive bus, verifier, and heredity channel"
+readme = "README.md"
+license = {text = "Apache-2.0"}
+requires-python = ">=3.10"
+dependencies = []
+keywords = ["llm", "agents", "evaluation", "sandbox", "bubblewrap", "vllm"]
+classifiers = [
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Topic :: System :: Systems Administration",
+]
+
+[project.scripts]
+box = "box.cli:main"
+
+[tool.setuptools]
+packages = ["box"]
