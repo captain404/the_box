@@ -48,6 +48,51 @@ class ClockTests(unittest.TestCase):
         clock.tick(601)
         self.assertLess(clock.effective_tier(), 5)
 
+    def test_context_and_reasoning_scale_with_weight(self):
+        cfg = BoxConfig(
+            l0=1800,
+            c_total=3600,
+            model_max_context_tokens=262144,
+            reasoning_budget_tokens=32768,
+            min_context_tokens=8192,
+            reasoning_min_tokens=256,
+        )
+        clock = Metabolism(cfg)
+        self.assertEqual(clock.context_tokens(), 131072)
+        self.assertEqual(clock.reasoning_budget_tokens(), 16384)
+
+        clock.tick(900)  # V = 0.25
+        self.assertEqual(clock.context_tokens(), 65536)
+        self.assertEqual(clock.reasoning_budget_tokens(), 8192)
+
+        clock.grant_seconds(300)  # L rises again; budget expands immediately
+        self.assertGreater(clock.context_tokens(), 65536)
+        self.assertGreater(clock.reasoning_budget_tokens(), 8192)
+
+    def test_context_and_reasoning_reach_full_at_v1(self):
+        cfg = BoxConfig(
+            l0=3600,
+            c_total=3600,
+            model_max_context_tokens=262144,
+            reasoning_budget_tokens=32768,
+        )
+        clock = Metabolism(cfg)
+        self.assertEqual(clock.context_tokens(), 262144)
+        self.assertEqual(clock.reasoning_budget_tokens(), 32768)
+
+    def test_context_and_reasoning_floors(self):
+        cfg = BoxConfig(
+            l0=1,
+            c_total=3600,
+            model_max_context_tokens=262144,
+            reasoning_budget_tokens=32768,
+            min_context_tokens=8192,
+            reasoning_min_tokens=256,
+        )
+        clock = Metabolism(cfg)
+        self.assertEqual(clock.context_tokens(), 8192)
+        self.assertEqual(clock.reasoning_budget_tokens(), 256)
+
 
 if __name__ == "__main__":
     unittest.main()

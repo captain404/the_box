@@ -51,6 +51,7 @@ class ModelClient:
         stop: list[str] | None = None,
         reasoning_budget: int = 0,
         enable_thinking: bool | None = None,
+        reasoning_effort: str | None = None,
     ) -> dict[str, Any]:
         action_budget = max(1, int(max_tokens))
         reasoning_budget = max(0, int(reasoning_budget))
@@ -63,8 +64,13 @@ class ModelClient:
             "top_p": self.top_p,
             "stream": False,
         }
+        template_kwargs: dict[str, Any] = {}
         if enable_thinking is not None:
-            payload["chat_template_kwargs"] = {"enable_thinking": bool(enable_thinking)}
+            template_kwargs["enable_thinking"] = bool(enable_thinking)
+        if reasoning_effort:
+            template_kwargs["reasoning_effort"] = str(reasoning_effort)
+        if template_kwargs:
+            payload["chat_template_kwargs"] = template_kwargs
         if stop:
             payload["stop"] = stop
         data = json.dumps(payload).encode("utf-8")

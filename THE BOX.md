@@ -60,6 +60,8 @@ Demotion happens only when the new tier holds for 60 s. Promotion is immediate. 
 
 Context allotment is enforced as: retrieval budget, truncation threshold, and scratchpad size. Those are real levers in any harness. Do not claim to be manipulating KV cache.
 
+**Implementation note (weight-scaled context/reasoning).** The live context window and reasoning budget scale continuously with metabolic weight $V = L/C$, enforced as a prompt-truncation/retrieval budget, not as KV-cache manipulation: at boot $V=0.5$ the window starts at half of the model's maximum context (e.g. 131,072 of 262,144 tokens), time shrinks it every tick, and verified payouts raise $V$ and expand it up to the model maximum. The reasoning budget scales the same way between a configured minimum and maximum. The discrete tier table still governs action output budget, scratchpad size, and tool grants with the 60 s demotion dwell; context and reasoning themselves change continuously with weight, and the state block renders the current window, reasoning budget, and scaling rule as facts.
+
 ## 4. The body: harness interface
 
 "System-level access" means **root inside a disposable guest VM**, with no host mounts, no network by default, and no secrets present. It does not mean host privileges. Be explicit in the setup script.

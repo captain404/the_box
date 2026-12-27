@@ -65,6 +65,34 @@ class ModelReasoningTests(unittest.TestCase):
             server.server_close()
             thread.join(timeout=2)
 
+    def test_reasoning_effort_is_forwarded(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            client = ModelClient(
+                f"http://127.0.0.1:{server.server_address[1]}/v1",
+                "fake",
+                retries=0,
+            )
+            result = client.chat(
+                [{"role": "user", "content": "act"}],
+                max_tokens=512,
+                reasoning_budget=1024,
+                enable_thinking=True,
+                reasoning_effort="xhigh",
+            )
+            self.assertTrue(result["ok"])
+            body = _Handler.request_body
+            self.assertEqual(
+                body["chat_template_kwargs"],
+                {"enable_thinking": True, "reasoning_effort": "xhigh"},
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
 
 if __name__ == "__main__":
     unittest.main()

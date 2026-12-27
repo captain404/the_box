@@ -17,7 +17,13 @@ from .config import BoxConfig, default_genotype, load_genotype
 from .control import Lifetime
 from .demo import run_demo
 from .generation import run_generation
-from .ledger import Ledger, ensure_key, summarize, verify_ledger
+from .ledger import (
+    Ledger,
+    ensure_key,
+    summarize,
+    verify_ledger,
+    verify_ledger_hash_chain,
+)
 from .model import ModelClient
 from .util import (
     ensure_dir,
@@ -274,17 +280,31 @@ def cmd_acceptance(args: argparse.Namespace) -> int:
 
 def cmd_ledger(args: argparse.Namespace) -> int:
     cfg = _load_cfg(args)
-    key = ensure_key(cfg.ledger_key_file)
     path = Path(args.path) if args.path else cfg.ledger_path()
-    problems = verify_ledger(path, key)
+    key_path = Path(args.key_file) if getattr(args, "key_file", None) else Path(cfg.ledger_key_file)
     entries = read_jsonl(path)
     print(json.dumps(summarize(entries), indent=2))
+    if key_path.exists():
+        try:
+            key = bytes.fromhex(key_path.read_text(encoding="utf-8").strip())
+        except ValueError as exc:
+            print(f"PROBLEMS:\n  - invalid ledger key file {key_path}: {exc}")
+            return 1
+        problems = verify_ledger(path, key)
+        mode = "hash+HMAC"
+    else:
+        problems = verify_ledger_hash_chain(path)
+        mode = "hash only"
+        print(
+            f"WARNING: ledger key not found at {key_path}; "
+            "hash chain checked, HMAC signatures NOT verified"
+        )
     if problems:
         print("PROBLEMS:")
         for problem in problems:
             print(f"  - {problem}")
         return 1
-    print(f"ledger OK: {path} ({len(entries)} entries)")
+    print(f"ledger OK ({mode}): {path} ({len(entries)} entries)")
     return 0
 
 
@@ -381,6 +401,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--run-id", default="dev")
     p.add_argument("--config", default=None)
     p.add_argument("--path", default=None)
+    p.add_argument("--key-file", default=None)
     p.set_defaults(func=cmd_ledger)
 
     p = sub.add_parser("tasks", help="show the task index")

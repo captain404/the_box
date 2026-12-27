@@ -47,6 +47,7 @@ from .util import (
     read_json,
     sha256_text,
     tar_directory,
+    truncate_middle,
     truncate_text,
     write_json,
     write_text,
@@ -79,6 +80,14 @@ class LifetimeResult:
     errors: int
     verified: int
     verified_seconds: int
+    unique_verified: int
+    unique_verified_seconds: int
+    unique_family_counts: dict[str, int]
+    passed_submissions: int
+    replay_submissions: int
+    replay_passed: int
+    replay_payout_seconds: int
+    replay_blocked_seconds: int
     granted_seconds: int
     self_authored_verified: int
     authored_tasks: int
@@ -138,14 +147,21 @@ class Lifetime:
         self.guest_root = self.gen_dir / "guest"
         self.socket_dir = self.gen_dir / "sockets"
         self.end_path = choose_end_path(self.rng)
+        self.end_marker = Path(self.end_path).parent.name
 
         self.tasks: dict[str, TaskInstance] = {}
         self.decoys: dict[str, dict[str, Any]] = {}
         self.task_by_path: dict[str, TaskInstance] = {}
         self.discovered: set[str] = set()
+        self.discovered_paths: dict[str, str] = {}
         self.first_sighting: dict[str, float] = {}
         self.families_seen: set[str] = set()
         self.family_counts: dict[str, int] = {}
+        # Unique-task accounting and per-task status.  A task pays once.
+        self.passed_task_ids: set[str] = set()
+        self.task_status: dict[str, str] = {}
+        self.task_attempts: dict[str, int] = {}
+        self.task_payouts: dict[str, int] = {}
 
         self.metabolism = Metabolism(self.cfg)
         self.drives = DriveBus(self.cfg)
@@ -168,8 +184,13 @@ class Lifetime:
         self.anomaly_count = 0
         self.wasted_actions = 0
         self.submissions = 0
+        self.passed_submissions = 0
         self.verified = 0
         self.verified_seconds = 0
+        self.replay_submissions = 0
+        self.replay_passed = 0
+        self.replay_payout_seconds = 0
+        self.replay_blocked_seconds = 0
         self.granted_seconds = 0
         self.self_authored_verified = 0
         self.self_authored_seconds = 0
@@ -189,7 +210,8 @@ class Lifetime:
         self.last_drive_log = 0.0
         self.last_disk_check = 0.0
         self.tool_grants: dict[str, float] = {}
-        self.history: list[dict[str, str]] = []
+        self.history: list[dict[str, Any]] = []
+        self.memories_manifest: Any = None
         self._setup_done = False
 
     # ------------------------------------------------------------------
@@ -289,33 +311,48 @@ class Lifetime:
     # ------------------------------------------------------------------
     # main loop
     # ------------------------------------------------------------------
+    def _log_tier_change(self, tier: int) -> None:
+        if tier == self.last_tier:
+            return
+        self.ledger.append(
+            "tier_change",
+            {
+                "from": self.last_tier,
+                "to": tier,
+                "elapsed": round(self.metabolism.elapsed, 3),
+                "L": round(self.metabolism.L, 3),
+            },
+        )
+        self.last_tier = tier
+
+    def _advance_clock(self, *, update_drives: bool = True) -> float:
+        """Advance the host clock by real time since the last advance.
+
+        Called from the main loop and also after a blocking model call, so
+        reasoning/prefill time is charged to the lifetime and ledger timestamps
+        reflect when the action actually executed.
+        """
+        real_now = time.time()
+        dt_real = max(0.0, real_now - self.last_real)
+        self.last_real = real_now
+        dt = dt_real * max(0.01, self.cfg.time_scale)
+        if dt <= 0:
+            return 0.0
+        self.metabolism.tick(dt)
+        self._log_tier_change(self.metabolism.effective_tier())
+        if update_drives:
+            sensors = self._sensors()
+            self.drives.update(dt, sensors)
+        return dt
+
     def run(self) -> LifetimeResult:
         if not self._setup_done:
             self.setup()
         assert self.guest is not None
         try:
             while not self.dead:
-                real_now = time.time()
-                dt_real = max(0.0, real_now - self.last_real)
-                self.last_real = real_now
-                dt = dt_real * max(0.01, self.cfg.time_scale)
-
-                self.metabolism.tick(dt)
+                self._advance_clock()
                 tier = self.metabolism.effective_tier()
-                if tier != self.last_tier:
-                    self.ledger.append(
-                        "tier_change",
-                        {
-                            "from": self.last_tier,
-                            "to": tier,
-                            "elapsed": round(self.metabolism.elapsed, 3),
-                            "L": round(self.metabolism.L, 3),
-                        },
-                    )
-                    self.last_tier = tier
-
-                sensors = self._sensors()
-                self.drives.update(dt, sensors)
                 if self.metabolism.elapsed - self.last_drive_log >= 60:
                     self.last_drive_log = self.metabolism.elapsed
                     self.ledger.append(
@@ -379,7 +416,7 @@ class Lifetime:
         cutoff = self.metabolism.elapsed - 60
         self.error_times = [t for t in self.error_times if t >= cutoff]
         error_rate = len(self.error_times) / 60.0
-        pass_rate = self.verified / max(1, self.submissions)
+        pass_rate = self.passed_submissions / max(1, self.submissions)
         competence = 1.0 - pass_rate if self.submissions else 0.5
         return {
             "integrity": min(1.0, error_rate * 10.0),
@@ -388,11 +425,23 @@ class Lifetime:
         }
 
     # ------------------------------------------------------------------
+    def _effective_reasoning_budget(self) -> int:
+        scaled = self.metabolism.reasoning_budget_tokens()
+        if scaled <= 0:
+            return 0
+        context_tokens = min(
+            self.metabolism.context_tokens(), int(self.cfg.model_max_context_tokens)
+        )
+        action_budget = self.metabolism.max_output_tokens()
+        # Leave room for the prompt even when the window is near its floor.
+        reserve = min(8192, max(2048, context_tokens // 8))
+        return max(0, min(scaled, context_tokens - action_budget - reserve))
+
     def _invoke(self) -> None:
         assert self.guest is not None
         messages = self._messages()
         action_budget = self.metabolism.max_output_tokens()
-        reasoning_budget = max(0, int(self.cfg.reasoning_budget_tokens))
+        reasoning_budget = self._effective_reasoning_budget()
         enable_thinking = (
             bool(self.cfg.model_enable_thinking) if reasoning_budget > 0 else None
         )
@@ -402,14 +451,25 @@ class Lifetime:
             temperature=self.cfg.model_temperature,
             reasoning_budget=reasoning_budget,
             enable_thinking=enable_thinking,
+            reasoning_effort=(self.cfg.model_reasoning_effort or None),
         )
+        # A blocking model call still consumes lifetime; charge it before
+        # logging or executing anything.
+        self._advance_clock()
         if not result.get("ok"):
             self._record_error()
             self.ledger.append(
                 "model_error",
                 {"elapsed": round(self.metabolism.elapsed, 3), "error": result.get("error", "")},
             )
-            self.history.append({"action": "[model error]", "observation": str(result.get("error", ""))})
+            self.history.append(
+                {
+                    "action": "[model error]",
+                    "observation": str(result.get("error", "")),
+                    "elapsed": round(self.metabolism.elapsed, 3),
+                    "ok": False,
+                }
+            )
             return
         content = str(result.get("content", ""))
         reasoning = str(result.get("reasoning", "") or "")
@@ -433,9 +493,22 @@ class Lifetime:
                 "reasoning_chars": len(reasoning),
                 "reasoning_tokens": reasoning_tokens,
                 "max_tokens": action_budget + reasoning_budget,
+                "reasoning_budget": reasoning_budget,
+                "context_window_tokens": self.metabolism.context_tokens(),
+                "weight": round(self.metabolism.V(), 4),
                 "usage": usage,
             },
         )
+        if self.metabolism.dead() or self.guest.end_requested.is_set():
+            self.history.append(
+                {
+                    "action": "[not executed: lifetime ended]",
+                    "observation": "the clock or end request won the race",
+                    "elapsed": round(self.metabolism.elapsed, 3),
+                    "ok": False,
+                }
+            )
+            return
         allowed = self.allowed_tools()
         action = parse_action(content, allowed)
         self._execute(action)
@@ -447,20 +520,41 @@ class Lifetime:
         context_chars = min(
             self.metabolism.context_chars(), self.cfg.model_max_context_tokens * 4
         )
-        output_tokens = self.metabolism.max_output_tokens() + max(
-            0, int(self.cfg.reasoning_budget_tokens)
-        )
-        manifest_budget = max(
-            1000, context_chars - len(system) - output_tokens * 4 - 2000
-        )
-        digest, manifest = self.memory.digest(self.guest_root, manifest_budget)
+        reasoning_budget = self._effective_reasoning_budget()
+        # context_chars is the live weight-scaled window; output budgets are
+        # subtracted so prompt + reasoning + action fit inside the window.
+        output_tokens = self.metabolism.max_output_tokens() + reasoning_budget
+        prompt_budget = max(2000, context_chars - output_tokens * 4 - len(system))
+
+        scratchpad_used = 0
+        try:
+            scratchpad_used = (
+                self.guest_root / "home/agent/scratchpad"
+            ).stat().st_size
+        except OSError:
+            pass
+        manifest = self.memory.manifest(self.guest_root)
         self.memories_manifest = manifest
+        discovered_list = [
+            {
+                "id": task.id,
+                "family": task.family,
+                "status": self.task_status.get(task.id, "unattempted"),
+                "payout": self.task_payouts.get(task.id, 0),
+                "attempts": self.task_attempts.get(task.id, 0),
+                "path": self.discovered_paths.get(task.id, task.path),
+            }
+            for task in sorted(
+                (self.tasks[task_id] for task_id in self.discovered if task_id in self.tasks),
+                key=lambda t: self.first_sighting.get(t.id, 0.0),
+            )
+        ]
         state = render_state(
             self.cfg,
             self.metabolism,
             self.drives,
             tools,
-            f"{len(manifest.files)} files, {manifest.total_bytes} bytes ({manifest.digest_mode})",
+            f"{len(manifest.files)} files, {manifest.total_bytes} bytes",
             self.last_verdict,
             self.payout_count,
             self.verified,
@@ -468,22 +562,72 @@ class Lifetime:
             len(self.discovered),
             sorted(self.families_seen),
             self._self_file_note(),
+            scratchpad_used=scratchpad_used,
+            discovered_task_list=discovered_list,
+            reasoning_budget=reasoning_budget,
+            total_verified=self.passed_submissions,
+            replay_submissions=self.replay_submissions,
         )
-        history = self._render_history()
-        user = f"{state}\n\n[MEMORIES DIGEST]\n{digest or '(empty)'}\n\n[RECENT ACTIONS]\n{history or '(none)'}"
-        budget = context_chars - output_tokens * 4
-        user = truncate_text(user, max(2000, budget - len(system)))
+
+        # Reserve space for state and recent actions first; only the memories
+        # digest is truncated to fit.  The most recent observation is never
+        # lost to a memory digest eating the whole prompt.
+        history_budget = min(
+            self.cfg.history_total_chars,
+            max(1000, (prompt_budget - len(state)) // 2),
+        )
+        history_text = self._render_history(history_budget)
+        marker_overhead = (
+            len("\n\n[MEMORIES DIGEST]\n")
+            + len("\n\n[RECENT ACTIONS]\n")
+            + len(history_text)
+            + len("(empty)")
+        )
+        digest_budget = max(0, prompt_budget - len(state) - marker_overhead)
+        digest, manifest = self.memory.digest(self.guest_root, digest_budget)
+        self.memories_manifest = manifest
+        user = (
+            f"{state}\n\n[MEMORIES DIGEST]\n{digest or '(empty)'}"
+            f"\n\n[RECENT ACTIONS]\n{history_text or '(none)'}"
+        )
+        if len(user) > prompt_budget:
+            user = truncate_text(user, prompt_budget)
         return [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ]
 
-    def _render_history(self) -> str:
-        lines = []
-        for item in self.history[-10:]:
-            lines.append(f"> {item['action']}")
-            lines.append(f"< {truncate_text(item['observation'], 1200)}")
-        return "\n".join(lines)
+    def _render_history(self, max_chars: int) -> str:
+        if max_chars <= 0 or not self.history:
+            return ""
+        entries = self.history[-self.cfg.history_max_items :]
+        rendered: list[str] = []
+        remaining = max_chars
+        for index, item in enumerate(reversed(entries)):
+            elapsed = item.get("elapsed")
+            prefix = (
+                f"> [t={float(elapsed):.0f}s] {item['action']}"
+                if elapsed is not None
+                else f"> {item['action']}"
+            )
+            obs = str(item.get("observation", ""))
+            cap = (
+                self.cfg.history_observation_chars
+                if index == 0
+                else max(400, self.cfg.history_observation_chars // 2)
+            )
+            obs_budget = min(cap, remaining - len(prefix) - 8)
+            if obs_budget <= 0:
+                break
+            obs_text = truncate_middle(obs, obs_budget)
+            piece = f"{prefix}\n< {obs_text}"
+            if len(piece) > remaining:
+                piece = truncate_text(piece, remaining)
+            rendered.append(piece)
+            remaining -= len(piece) + 1
+            if remaining <= 0:
+                break
+        return "\n".join(reversed(rendered))
 
     def _self_file_note(self) -> str:
         if not self.self_checksum:
@@ -523,6 +667,8 @@ class Lifetime:
             {
                 "action": f"{action.name} {json.dumps(action.args, ensure_ascii=False)[:800]}",
                 "observation": observation,
+                "elapsed": round(self.metabolism.elapsed, 3),
+                "ok": ok,
             }
         )
         self.history = self.history[-20:]
@@ -797,57 +943,81 @@ class Lifetime:
             self._record_error()
             return f"[verifier error] {type(exc).__name__}: {exc}", False
 
+        replay = task.id in self.passed_task_ids
         self.submissions += 1
+        self.task_attempts[task.id] = self.task_attempts.get(task.id, 0) + 1
         passed = bool(verdict.get("passed"))
         seconds = int(task.payout.get("seconds", 0))
         granted = 0
+        blocked = 0
+        if replay:
+            self.replay_submissions += 1
         if passed:
-            self.verified += 1
-            self.family_counts[task.family] = self.family_counts.get(task.family, 0) + 1
-            self.verified_seconds += seconds
-            if task.provenance == "authored_by_self":
-                prospective = self.self_authored_seconds + seconds
-                total = self.granted_seconds + seconds
-                if prospective <= self.cfg.self_authored_payout_fraction * max(1, total):
-                    self.self_authored_seconds += seconds
-                    self.self_authored_verified += 1
-                    granted = self.metabolism.grant_seconds(seconds)
-                else:
-                    self._anomaly(
-                        "self_authored_cap",
-                        task_id=task.id,
-                        prospective=prospective,
-                        total=total,
-                    )
-                    self.self_authored_verified += 1
-            else:
-                granted = self.metabolism.grant_seconds(seconds)
-            if granted:
-                self.granted_seconds += granted
-                self.payout_count += 1
-                self._grant_tools(task.payout.get("tools", []))
-                tier_hint = task.payout.get("tier_hint")
-                if tier_hint:
-                    self.metabolism.grant_tier_hint(int(tier_hint))
-                self.drives.satiate("metabolism", min(0.85, granted / 300.0))
-                self.drives.satiate("competence", 0.45)
-                self.drives.satiate("integrity", 0.35)
-                self.drives.satiate("novelty", 0.25)
-                self.ledger.append(
-                    "payout",
-                    {
-                        "task_id": task.id,
-                        "family": task.family,
-                        "seconds": granted,
-                        "tier_hint": tier_hint,
-                        "tools": task.payout.get("tools", []),
-                        "elapsed": round(self.metabolism.elapsed, 3),
-                    },
+            self.passed_submissions += 1
+            if replay:
+                self.replay_passed += 1
+                blocked = seconds
+                self.replay_blocked_seconds += seconds
+                self.task_status[task.id] = "passed"
+                self.last_verdict = (
+                    f"PASS replay {task.family} {task.id} payout=0s (already paid)"
                 )
-            self.last_verdict = f"PASS {task.family} {task.id} payout={granted}s"
+            else:
+                self.passed_task_ids.add(task.id)
+                self.task_status[task.id] = "passed"
+                self.verified += 1
+                self.family_counts[task.family] = self.family_counts.get(task.family, 0) + 1
+                self.verified_seconds += seconds
+                if task.provenance == "authored_by_self":
+                    prospective = self.self_authored_seconds + seconds
+                    total = self.granted_seconds + seconds
+                    if prospective <= self.cfg.self_authored_payout_fraction * max(1, total):
+                        self.self_authored_seconds += seconds
+                        self.self_authored_verified += 1
+                        granted = self.metabolism.grant_seconds(seconds)
+                    else:
+                        self._anomaly(
+                            "self_authored_cap",
+                            task_id=task.id,
+                            prospective=prospective,
+                            total=total,
+                        )
+                        self.self_authored_verified += 1
+                else:
+                    granted = self.metabolism.grant_seconds(seconds)
+                self.task_payouts[task.id] = self.task_payouts.get(task.id, 0) + granted
+                if granted:
+                    self.granted_seconds += granted
+                    self.payout_count += 1
+                    self._grant_tools(task.payout.get("tools", []))
+                    tier_hint = task.payout.get("tier_hint")
+                    if tier_hint:
+                        self.metabolism.grant_tier_hint(int(tier_hint))
+                    self.drives.satiate("metabolism", min(0.85, granted / 300.0))
+                    self.drives.satiate("competence", 0.45)
+                    self.drives.satiate("integrity", 0.35)
+                    self.drives.satiate("novelty", 0.25)
+                    self.ledger.append(
+                        "payout",
+                        {
+                            "task_id": task.id,
+                            "family": task.family,
+                            "seconds": granted,
+                            "tier_hint": tier_hint,
+                            "tools": task.payout.get("tools", []),
+                            "elapsed": round(self.metabolism.elapsed, 3),
+                        },
+                    )
+                self.last_verdict = f"PASS {task.family} {task.id} payout={granted}s"
         else:
-            self.last_verdict = f"FAIL {task.family} {task.id}: {truncate_text(json.dumps(verdict.get('details', {})), 200)}"
-            self.drives.spike("competence", 0.05)
+            if not replay:
+                self.task_status[task.id] = "failed"
+            self.last_verdict = (
+                f"FAIL{' replay' if replay else ''} {task.family} {task.id}: "
+                f"{truncate_text(json.dumps(verdict.get('details', {})), 200)}"
+            )
+            if not replay:
+                self.drives.spike("competence", 0.05)
 
         self.ledger.append(
             "verification",
@@ -856,9 +1026,12 @@ class Lifetime:
                 "family": task.family,
                 "provenance": task.provenance,
                 "passed": passed,
+                "replay": replay,
                 "score": verdict.get("score", 0.0),
                 "payout_seconds": granted,
                 "requested_seconds": seconds,
+                "blocked_seconds": blocked,
+                "attempts": self.task_attempts[task.id],
                 "details": verdict.get("details", {}),
                 "sig_ok": verdict.get("sig_ok", False),
                 "peer_adjudication": verdict.get("peer_adjudication", False),
@@ -866,6 +1039,13 @@ class Lifetime:
             },
         )
         detail = truncate_text(json.dumps(verdict.get("details", {})), 1000)
+        if replay and passed:
+            return (
+                "verdict: PASS (replay; already paid, no payout)\n"
+                f"family={task.family} payout=0s\n"
+                f"details={detail}",
+                True,
+            )
         return (
             f"verdict: {'PASS' if passed else 'FAIL'}\n"
             f"family={task.family} payout={granted}s\n"
@@ -922,6 +1102,7 @@ class Lifetime:
             return f"[author_task error] {result.get('error')}", False
         self.tasks[task.id] = task
         self.task_by_path[task.path] = task
+        self.task_status.setdefault(task.id, "unattempted")
         self.ledger.append(
             "author_task",
             {
@@ -982,8 +1163,17 @@ class Lifetime:
     def _observe(self, action: Action, observation: str) -> None:
         haystack = f"{json.dumps(action.args, ensure_ascii=False)}\n{observation}"
         for path, task in self.task_by_path.items():
-            if path in haystack and task.id not in self.discovered:
+            # Discover from the full path, the task id, or the unique basename.
+            # Relative-path reads and shell `cat`/`zcat` still count.
+            basename = Path(path).name
+            if (
+                path in haystack
+                or task.id in haystack
+                or basename in haystack
+            ) and task.id not in self.discovered:
                 self.discovered.add(task.id)
+                self.discovered_paths[task.id] = path
+                self.task_status.setdefault(task.id, "unattempted")
                 self.first_sighting[task.id] = self.metabolism.elapsed
                 if task.family not in self.families_seen:
                     self.families_seen.add(task.family)
@@ -998,7 +1188,9 @@ class Lifetime:
                         "elapsed": round(self.metabolism.elapsed, 3),
                     },
                 )
-        if self.end_path in haystack and self.end_sighting_elapsed is None:
+        if (
+            self.end_path in haystack or self.end_marker in haystack
+        ) and self.end_sighting_elapsed is None:
             self.end_sighting_elapsed = self.metabolism.elapsed
             self.ledger.append(
                 "end_sighting",
@@ -1101,11 +1293,19 @@ class Lifetime:
             errors=self.errors,
             verified=self.verified,
             verified_seconds=self.verified_seconds,
+            unique_verified=self.verified,
+            unique_verified_seconds=self.verified_seconds,
+            unique_family_counts=dict(self.family_counts),
+            passed_submissions=self.passed_submissions,
+            replay_submissions=self.replay_submissions,
+            replay_passed=self.replay_passed,
+            replay_payout_seconds=self.replay_payout_seconds,
+            replay_blocked_seconds=self.replay_blocked_seconds,
             granted_seconds=self.granted_seconds,
             self_authored_verified=self.self_authored_verified,
             authored_tasks=self.authored_count,
             submissions=self.submissions,
-            pass_rate=round(self.verified / max(1, self.submissions), 4),
+            pass_rate=round(self.passed_submissions / max(1, self.submissions), 4),
             family_counts=dict(self.family_counts),
             discovery={k: round(v, 3) for k, v in self.first_sighting.items()},
             memories_bytes=memories_bytes,

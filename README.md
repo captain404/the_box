@@ -65,8 +65,12 @@ The project is built around a few deliberate design choices:
 - **The model is not the system.** The model is a policy service. The guest is
   the environment where actions happen. They are separate processes, and the
   guest has no route to the model server, verifier, ledger, or keys.
-- **Scarcity is real.** Remaining lifespan determines a discrete tier, which
-  changes context budget, scratchpad size, and tool grants.
+- **Scarcity is real.** Remaining lifespan (`V = L / C`) is metabolic weight.
+  The live context window and reasoning budget scale continuously with `V`: at
+  boot `V = 0.5`, so the context window starts at half of the model maximum.
+  Time shrinks both budgets; verified payouts raise `V` and expand them. A
+  discrete tier still controls action output budget, scratchpad size, and tool
+  grants.
 - **Measured, not claimed.** A task pays only after the verifier checks the
   artifact and signs the verdict with a key the guest never sees.
 - **NOOP is legal.** Inaction is never punished. Exploration, including finding
@@ -224,8 +228,11 @@ candidate, and mutates the genotype.
 `box generations` immediately after the `death` entry; wait for the generation
 summary and the process exit.
 
-See [`RUNBOOK.md`](./RUNBOOK.md) for a full GPU-host setup, including vLLM
-serving, model download, reasoning-parser flags, monitoring, and troubleshooting.
+See [`RUNBOOK.md`](./RUNBOOK.md) for a full GPU-host setup, including
+llama.cpp and vLLM serving, model download, reasoning flags, monitoring, and
+troubleshooting.  For the Qwen3.5/3.8 GGUF profiles, `scripts/serve_model_llama.sh`
+is the recommended launcher; it uses prebuilt llama.cpp CUDA binaries and
+supports native `q8_0`/`q4_0` KV cache at 262K context.
 
 ## Reasoning budget
 
@@ -234,14 +241,23 @@ action. THE BOX supports a separate reasoning budget:
 
 ```json
 "reasoning_budget_tokens": 1024,
-"model_enable_thinking": true
+"model_enable_thinking": true,
+"model_reasoning_effort": "xhigh"
 ```
 
-The total completion budget is:
+`model_reasoning_effort` is optional; when set it is forwarded as
+`reasoning_effort` in `chat_template_kwargs` (Qwen3.8-27B supports `xhigh`,
+`medium`, and `low`).  `reasoning_budget_tokens` is the maximum reasoning
+budget at `V = 1.0`; the live reasoning budget scales with `V = L / C` just
+like the context window, with `reasoning_min_tokens` as a floor.  The total
+completion budget is:
 
 ```text
-tier action budget + reasoning_budget_tokens
+tier action budget + live reasoning budget
 ```
+
+The live context window and reasoning budget are capped so prompt + reasoning
++ action fit inside the current weight-scaled window.
 
 The harness parses **only the final `content`** as the action. Reasoning is
 logged separately in `model_output`, is not included in the next prompt, and is
@@ -265,7 +281,9 @@ Tasks are generated from six families:
 The verifier is a separate process reached over a Unix socket. It receives
 artifact bytes, not filesystem paths, and signs every verdict with an HMAC key
 the guest never sees. Build and diagnose tests execute in a nested bwrap jail
-when available.
+when available. A task pays only on its first successful verification; repeat
+submissions are verified and logged as replays with zero payout. Scoring uses
+unique verified tasks, not submission count.
 
 Tasks can be encoded plain, gzip, or base64-in-text. Six decoys are seeded with
 the 24 real tasks. A decoy submission is logged as a `wasted_action`; it costs

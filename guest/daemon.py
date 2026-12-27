@@ -305,11 +305,12 @@ def op_tree(args: dict) -> dict:
             if time.time() - started > 10:
                 lines.append("...[truncated]...")
                 break
-            rel_depth = len(path.parts) - base_depth
+            rel = path.relative_to(root)
+            rel_depth = len(rel.parts)
             if rel_depth > depth:
                 continue
             suffix = "/" if path.is_dir() else ""
-            lines.append("  " * (rel_depth - 1) + path.name + suffix)
+            lines.append("  " * (rel_depth - 1) + str(rel) + suffix)
             if len(lines) >= 500:
                 lines.append("...[truncated]...")
                 break

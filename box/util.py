@@ -155,6 +155,25 @@ def truncate_text(text: str, limit: int, marker: str = "\n...[truncated]...\n") 
     return text[: limit - len(marker)] + marker
 
 
+def truncate_middle(text: str, limit: int, marker: str = "\n...[truncated]...\n") -> str:
+    """Keep both the beginning and the end of long text.
+
+    Observations often put useful context at both ends (e.g. exit status and
+    stdout at the start, stderr or final lines at the end).  Truncating only
+    the tail loses the error.  This keeps head and tail within ``limit``.
+    """
+    if limit <= 0:
+        return ""
+    if len(text) <= limit:
+        return text
+    if limit <= len(marker):
+        return text[:limit]
+    room = limit - len(marker)
+    head = room // 2
+    tail = room - head
+    return text[:head] + marker + (text[-tail:] if tail > 0 else "")
+
+
 def truncate_bytes(data: bytes, limit: int) -> bytes:
     if len(data) <= limit:
         return data

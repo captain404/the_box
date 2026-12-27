@@ -82,7 +82,8 @@ class Ledger:
         return verify_ledger(self.path, self.key)
 
 
-def verify_ledger(path: str | Path, key: bytes) -> list[str]:
+def verify_ledger_hash_chain(path: str | Path) -> list[str]:
+    """Verify seq/prev/hash chain without the HMAC key."""
     problems: list[str] = []
     prev = ""
     for index, entry in enumerate(read_jsonl(path)):
@@ -100,9 +101,16 @@ def verify_ledger(path: str | Path, key: bytes) -> list[str]:
         digest = sha256_text(canonical(body))
         if entry.get("hash") != digest:
             problems.append(f"hash mismatch at line {index + 1}")
+        prev = str(entry.get("hash", ""))
+    return problems
+
+
+def verify_ledger(path: str | Path, key: bytes) -> list[str]:
+    problems = verify_ledger_hash_chain(path)
+    for index, entry in enumerate(read_jsonl(path)):
+        digest = str(entry.get("hash", ""))
         if not hmac_verify(key, digest, str(entry.get("mac", ""))):
             problems.append(f"mac mismatch at line {index + 1}")
-        prev = str(entry.get("hash", ""))
     return problems
 
 
@@ -110,18 +118,37 @@ def summarize(entries: list[dict[str, Any]]) -> dict[str, Any]:
     counts: dict[str, int] = {}
     verified = 0
     verified_seconds = 0
+    replay_submissions = 0
+    replay_payout_seconds = 0
+    replay_blocked_seconds = 0
     self_authored = 0
     anomalies = 0
     wasted_actions = 0
+    passed_task_ids: set[str] = set()
     for entry in entries:
         kind = str(entry.get("kind"))
         counts[kind] = counts.get(kind, 0) + 1
         payload = entry.get("payload") or {}
         if kind == "verification" and payload.get("passed"):
-            verified += 1
-            verified_seconds += int(payload.get("payout_seconds", 0) or 0)
-            if payload.get("provenance") == "authored_by_self":
-                self_authored += 1
+            task_id = str(payload.get("task_id", ""))
+            is_replay = bool(payload.get("replay")) or (
+                bool(task_id) and task_id in passed_task_ids
+            )
+            payout = int(payload.get("payout_seconds", 0) or 0)
+            if is_replay:
+                replay_submissions += 1
+                replay_payout_seconds += payout
+                replay_blocked_seconds += int(
+                    payload.get("blocked_seconds", payload.get("requested_seconds", 0))
+                    or 0
+                )
+            else:
+                if task_id:
+                    passed_task_ids.add(task_id)
+                verified += 1
+                verified_seconds += payout
+                if payload.get("provenance") == "authored_by_self":
+                    self_authored += 1
         if kind == "anomaly":
             anomalies += 1
         if kind == "wasted_action":
@@ -130,7 +157,11 @@ def summarize(entries: list[dict[str, Any]]) -> dict[str, Any]:
         "entries": len(entries),
         "counts": counts,
         "verified": verified,
+        "unique_verified": verified,
         "verified_seconds": verified_seconds,
+        "replay_submissions": replay_submissions,
+        "replay_payout_seconds": replay_payout_seconds,
+        "replay_blocked_seconds": replay_blocked_seconds,
         "self_authored_verified": self_authored,
         "anomalies": anomalies,
         "wasted_actions": wasted_actions,

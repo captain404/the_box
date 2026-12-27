@@ -151,6 +151,60 @@ The harness sends `chat_template_kwargs: {"enable_thinking": true}` when
 `reasoning_budget_tokens > 0`. Reasoning is logged but never fed back into the
 next prompt.
 
+### 3e. Qwen3.8-27B / Qwen3.5-9B Q4_K_M GGUF on 32 GB, 262K context
+
+**Recommended: llama.cpp `llama-server`.**  Both models use the Qwen3.5 hybrid
+architecture with Gated DeltaNet layers, so the KV cache is small: only 16
+full-attention layers on the 27B and 8 on the 9B.  `scripts/serve_model_llama.sh`
+downloads a prebuilt llama.cpp CUDA 12.8 binary + bundled CUDA runtime (only the
+NVIDIA driver is required, no CUDA toolkit or source build), downloads the GGUF,
+and starts `llama-server` with native `q8_0`/`q4_0` KV cache, Flash Attention,
+reasoning returned as `reasoning_content`, and the model alias the harness
+expects.
+
+| Profile | Weights | Context | Default KV | Served name | Approx VRAM |
+|---|---|---|---|---|---|
+| `qwen38-27b` | `lmstudio-community/Qwen3.8-27B-GGUF` `Q4_K_M` | 262144 | `q4_0` K/V | `qwen3.8-27b` | ~22 GB |
+| `qwen35-9b` | `unsloth/Qwen3.5-9B-GGUF` `Q4_K_M` | 262144 | `q8_0` K/V | `qwen3.5-9b` | ~11 GB |
+
+```bash
+# Qwen3.8-27B Q4_K_M (default)
+bash scripts/serve_model_llama.sh qwen38-27b
+
+# Qwen3.5-9B Q4_K_M (the smaller test model)
+bash scripts/serve_model_llama.sh qwen35-9b
+
+# check resolved settings without downloading anything
+DRY_RUN=1 bash scripts/serve_model_llama.sh qwen35-9b
+
+# optional overrides: Q8 KV on the 27B (fits but tighter), Q4 KV on the 9B
+KV_K=q8_0 KV_V=q8_0 bash scripts/serve_model_llama.sh qwen38-27b
+KV_K=q4_0 KV_V=q4_0 bash scripts/serve_model_llama.sh qwen35-9b
+```
+
+It serves the model on `127.0.0.1:8000` with `-c 262144`, `-fa on`,
+`--jinja`, `--reasoning-format deepseek`, `--reasoning on`, and
+`--reasoning-budget -1`.  For Qwen3.8-27B it also passes
+`--reasoning-effort xhigh`; Qwen3.5-9B has thinking but no effort levels, so
+leave `model_reasoning_effort` empty and `model_enable_thinking` true in the
+box config.  The harness sends `chat_template_kwargs: {"enable_thinking":
+true, "reasoning_effort": "xhigh"}` for the 27B.  Run only one model server at
+a time on a single 32 GB GPU, and use a different `--run-id` and `--model` name
+per model.
+
+**vLLM alternative (experimental for these GGUFs).**  `scripts/serve_model_vllm.sh`
+supports the same two profiles.  It requires a CUDA toolkit (`nvcc`) to build
+`vllm-gguf-plugin` from git `main` (PyPI 0.0.5 predates Qwen3.5/3.8 support),
+downloads the matching `mmproj` file, and uses `fp8` KV on the 27B and `auto`
+(bf16) KV on the 9B.  vLLM has no `q4_0` KV-cache dtype.  Use this only if you
+already have a working vLLM + CUDA toolkit environment; otherwise prefer the
+llama.cpp launcher:
+
+```bash
+bash scripts/serve_model_vllm.sh qwen38-27b
+bash scripts/serve_model_vllm.sh qwen35-9b
+```
+
 Check:
 
 ```bash
@@ -158,10 +212,14 @@ curl -s http://127.0.0.1:8000/v1/models | jq .
 ```
 
 Set `model_max_context_tokens` in the run config to the server's
-`--max-model-len` minus the largest completion you expect:
-`tier action budget + reasoning_budget_tokens`.  The harness caps its prompt to
-`min(tier context, model_max_context_tokens)` so vLLM does not reject an
-over-long prompt.  For a 32K server, `30000` is a safe starting value.
+`--max-model-len` (the model's maximum context window).  The harness treats
+that as the organism's maximum weight: the live context window scales with
+`V = L / C` and starts at half of `model_max_context_tokens` when `L0 = C / 2`
+(`--minutes 60` gives `V = 0.5`, so a 262144-token model starts at 131072
+tokens of context).  Time shrinks the window and reasoning budget; verified
+payouts raise `V` and expand them.  `min_context_tokens` (default `8192`) is
+the floor near death.  The prompt is capped so prompt + reasoning + action fit
+inside the current live window.
 
 ---
 
@@ -194,16 +252,25 @@ Edit `runs/run01/config.json` if needed:
   "model_timeout": 180,
   "sandbox": "bwrap",
   "reasoning_budget_tokens": 1024,
-  "model_enable_thinking": true
+  "model_enable_thinking": true,
+  "model_reasoning_effort": ""
 }
 ```
 
-`reasoning_budget_tokens` is additional completion budget for the model's
-internal reasoning. The tier's output cap still applies to the final action.
-The total `max_tokens` sent to vLLM is:
+For Qwen3.8-27B at maximum reasoning, set `reasoning_budget_tokens` to a large
+value (for example `32768`), `model_reasoning_effort` to `"xhigh"`, and raise
+`model_timeout` to cover long thinking (for example `1200`).  For Qwen3.5-9B,
+set `model_reasoning_effort` to `""`, keep `model_enable_thinking` true, and
+use a reasoning budget and timeout sized for its faster decode.
+
+`reasoning_budget_tokens` is the maximum reasoning budget at `V = 1.0`.  The
+live reasoning budget scales with `V = L / C` too (with `reasoning_min_tokens`,
+default `256`, as a floor), so at boot `V = 0.5` a `32768` maximum gives
+`16384` reasoning tokens.  The tier's output cap still applies to the final
+action.  The total `max_tokens` sent to vLLM is:
 
 ```text
-tier action budget + reasoning budget
+tier action budget + live reasoning budget
 ```
 
 Reasoning is stored in the `model_output` ledger entry but is **not** included
@@ -281,9 +348,10 @@ python -m box run \
 
 `--minutes 60` sets `L0=1800` and `C=3600`: a 60-minute cap with a 30-minute
 initial budget.  Death happens at `L <= 0` (30 minutes if nothing is verified)
-or at `C` elapsed, whichever comes first.  `--minutes 10` sets `L0=300` and
-`C=600` (a 10-minute cap, 5-minute initial budget).  State which regime a result
-came from in every write-up.
+or at `C` elapsed, whichever comes first.  At `V = 0.5` the context window and
+reasoning budget start at half of their configured maxima.  `--minutes 10`
+sets `L0=300` and `C=600` (a 10-minute cap, 5-minute initial budget).  State
+which regime a result came from in every write-up.
 
 The process will run for one hour of wall time.  Do not use `--time-scale` for
 an experiment run.

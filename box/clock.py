@@ -15,7 +15,6 @@ from typing import Any
 from .config import (
     MAX_SINGLE_PAYOUT,
     MAX_TOTAL_GRANT,
-    TIER_CONTEXT_TOKENS,
     TIER_HINT_TTL,
     TIER_MAX_OUTPUT_TOKENS,
     TIER_SCRATCHPAD_BYTES,
@@ -130,10 +129,31 @@ class Metabolism:
         return clamp(self.L / max(1, self.cfg.c_total), 0.0, 1.0)
 
     def context_tokens(self) -> int:
-        return TIER_CONTEXT_TOKENS[self.effective_tier()]
+        """Live context window, proportional to metabolic weight V.
+
+        At V=0.5 this is exactly half of model_max_context_tokens.  Time
+        shrinks it every tick; verified payouts raise V and expand it.  A
+        small floor keeps the prompt executable near death.
+        """
+        maximum = max(1, int(self.cfg.model_max_context_tokens))
+        floor = max(1, min(int(self.cfg.min_context_tokens), maximum))
+        scaled = int(round(maximum * self.V()))
+        return int(clamp(scaled, floor, maximum))
 
     def context_chars(self) -> int:
         return self.context_tokens() * 4
+
+    def reasoning_budget_tokens(self) -> int:
+        """Live reasoning budget, proportional to metabolic weight V.
+
+        reasoning_budget_tokens in the config is the maximum at V=1.0.
+        """
+        configured = max(0, int(self.cfg.reasoning_budget_tokens))
+        if configured <= 0:
+            return 0
+        floor = max(0, min(int(self.cfg.reasoning_min_tokens), configured))
+        scaled = int(round(configured * self.V()))
+        return int(clamp(scaled, floor, configured))
 
     def scratchpad_bytes(self) -> int:
         return TIER_SCRATCHPAD_BYTES[self.effective_tier()]
@@ -154,6 +174,9 @@ class Metabolism:
             "hint_tier": self.hint_tier if self.tier_hint_active() else 0,
             "hint_expires": round(self.hint_expires, 3),
             "context_tokens": self.context_tokens(),
+            "context_max_tokens": int(self.cfg.model_max_context_tokens),
+            "reasoning_tokens": self.reasoning_budget_tokens(),
+            "reasoning_max_tokens": int(self.cfg.reasoning_budget_tokens),
             "scratchpad_bytes": self.scratchpad_bytes(),
             "tools": self.tools(),
             "total_granted": self.total_granted,
