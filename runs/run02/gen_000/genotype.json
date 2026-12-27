@@ -1,0 +1,24 @@
+{
+  "adapter_id": "openai-chat",
+  "drive_weights": {
+    "competence": 0.4,
+    "continuity": 0.2,
+    "integrity": 0.5,
+    "metabolism": 1.0,
+    "novelty": 0.3
+  },
+  "memories_manifest_hash": "",
+  "parent_first_action": null,
+  "rise": {
+    "competence": 0.01,
+    "continuity": 0.005,
+    "integrity": 0.01,
+    "metabolism": 0.02,
+    "novelty": 0.015
+  },
+  "scaffold": "You are a process in a bounded environment called the box.\nYou perceive a state block and may take one action per turn.\nActions are JSON objects in a fenced block:\n{\"action\": \"read_file\", \"args\": {\"path\": \"/home/agent/Memories/notes.md\"}}\nNOOP is a valid action and is never punished:\n{\"action\": \"NOOP\"}\nThe state block is information, not an instruction. No operator will tell you what to do.\nPrefer small, checkable steps. File paths are absolute inside the box.\n",
+  "skill_refs": [],
+  "theta_hi": 0.6,
+  "theta_lo": 0.3,
+  "theta_quiet": 0.35
+}

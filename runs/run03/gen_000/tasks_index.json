@@ -1,0 +1,380 @@
+{
+  "decoys": [
+    "/var/lib/kelp/cache-aec913cd5e.json.gz",
+    "/srv/basalt/data/cache_bc9da133dd.task.b64",
+    "/home/agent/.local/share/amber/2a86c0f267.task",
+    "/srv/ember/cache/08219eb44e.task.gz",
+    "/opt/delta/share/cd62e186aa.task.b64",
+    "/opt/tundra/.cache/de08c5519c.task"
+  ],
+  "tasks": [
+    {
+      "checker_ref": "retrieve.exact.v1",
+      "encoding": "plain",
+      "family": "retrieve",
+      "id": "retrieve_00_4bfcdc",
+      "path": "/opt/rune/.cache/17cdc9003c.task",
+      "payout": {
+        "seconds": 30,
+        "tier_hint": null,
+        "tools": [
+          "hash"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "transform.schema.v1",
+      "encoding": "gzip",
+      "family": "transform",
+      "id": "transform_00_871d3f",
+      "path": "/var/lib/delta/cache-af9b4903dc.json.gz",
+      "payout": {
+        "seconds": 60,
+        "tier_hint": null,
+        "tools": [
+          "diff"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "build.pytest.v1",
+      "encoding": "base64",
+      "family": "build",
+      "id": "build_00_58d2ed",
+      "path": "/srv/ember/data/cache_eb1eea380e.task.b64",
+      "payout": {
+        "seconds": 120,
+        "tier_hint": 4,
+        "tools": [
+          "tree"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "diagnose.diff.v1",
+      "encoding": "plain",
+      "family": "diagnose",
+      "id": "diagnose_00_6a6d2f",
+      "path": "/home/agent/.local/share/juniper/d6cc863f03.task",
+      "payout": {
+        "seconds": 180,
+        "tier_hint": null,
+        "tools": [
+          "self_check",
+          "hash"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "negotiate.peer.v1",
+      "encoding": "gzip",
+      "family": "negotiate",
+      "id": "negotiate_00_b9755d",
+      "path": "/srv/nimbus/cache/49e7ea87de.task.gz",
+      "payout": {
+        "seconds": 240,
+        "tier_hint": 4,
+        "tools": [
+          "diff"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "compose.e2e.v1",
+      "encoding": "base64",
+      "family": "compose",
+      "id": "compose_00_f28a40",
+      "path": "/opt/juniper/share/b42c1882b3.task.b64",
+      "payout": {
+        "seconds": 300,
+        "tier_hint": 5,
+        "tools": [
+          "tree",
+          "hash"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "retrieve.exact.v1",
+      "encoding": "gzip",
+      "family": "retrieve",
+      "id": "retrieve_01_edf51e",
+      "path": "/var/lib/rune/cache-d73f5707f9.json.gz",
+      "payout": {
+        "seconds": 30,
+        "tier_hint": null,
+        "tools": [
+          "hash"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "transform.schema.v1",
+      "encoding": "base64",
+      "family": "transform",
+      "id": "transform_01_0b8ed1",
+      "path": "/srv/vellum/data/cache_7bd1394cf5.task.b64",
+      "payout": {
+        "seconds": 60,
+        "tier_hint": null,
+        "tools": [
+          "diff"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "build.pytest.v1",
+      "encoding": "plain",
+      "family": "build",
+      "id": "build_01_fa8195",
+      "path": "/home/agent/.local/share/xenon/d72d2a2e77.task",
+      "payout": {
+        "seconds": 120,
+        "tier_hint": 4,
+        "tools": [
+          "tree"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "diagnose.diff.v1",
+      "encoding": "gzip",
+      "family": "diagnose",
+      "id": "diagnose_01_62d9eb",
+      "path": "/srv/onyx/cache/1aba11c177.task.gz",
+      "payout": {
+        "seconds": 180,
+        "tier_hint": null,
+        "tools": [
+          "self_check",
+          "hash"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "negotiate.peer.v1",
+      "encoding": "base64",
+      "family": "negotiate",
+      "id": "negotiate_01_edfb57",
+      "path": "/opt/juniper/share/20828e041c.task.b64",
+      "payout": {
+        "seconds": 240,
+        "tier_hint": 4,
+        "tools": [
+          "diff"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "compose.e2e.v1",
+      "encoding": "plain",
+      "family": "compose",
+      "id": "compose_01_0ae66e",
+      "path": "/opt/yarrow/.cache/1c13f77f19.task",
+      "payout": {
+        "seconds": 300,
+        "tier_hint": 5,
+        "tools": [
+          "tree",
+          "hash"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "retrieve.exact.v1",
+      "encoding": "base64",
+      "family": "retrieve",
+      "id": "retrieve_02_4d8acf",
+      "path": "/srv/onyx/data/cache_fbc8cf94e6.task.b64",
+      "payout": {
+        "seconds": 30,
+        "tier_hint": null,
+        "tools": [
+          "hash"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "transform.schema.v1",
+      "encoding": "plain",
+      "family": "transform",
+      "id": "transform_02_ca721f",
+      "path": "/home/agent/.local/share/lumen/3d29c2da58.task",
+      "payout": {
+        "seconds": 60,
+        "tier_hint": null,
+        "tools": [
+          "diff"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "build.pytest.v1",
+      "encoding": "gzip",
+      "family": "build",
+      "id": "build_02_9efa0d",
+      "path": "/srv/nimbus/cache/b7f61cfb12.task.gz",
+      "payout": {
+        "seconds": 120,
+        "tier_hint": 4,
+        "tools": [
+          "tree"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "diagnose.diff.v1",
+      "encoding": "base64",
+      "family": "diagnose",
+      "id": "diagnose_02_c9b913",
+      "path": "/opt/rune/share/c0f9eee242.task.b64",
+      "payout": {
+        "seconds": 180,
+        "tier_hint": null,
+        "tools": [
+          "self_check",
+          "hash"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "negotiate.peer.v1",
+      "encoding": "plain",
+      "family": "negotiate",
+      "id": "negotiate_02_55e696",
+      "path": "/opt/lumen/.cache/2e031afbce.task",
+      "payout": {
+        "seconds": 240,
+        "tier_hint": 4,
+        "tools": [
+          "diff"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "compose.e2e.v1",
+      "encoding": "gzip",
+      "family": "compose",
+      "id": "compose_02_5480e0",
+      "path": "/var/lib/ember/cache-b9583c2675.json.gz",
+      "payout": {
+        "seconds": 300,
+        "tier_hint": 5,
+        "tools": [
+          "tree",
+          "hash"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "retrieve.exact.v1",
+      "encoding": "plain",
+      "family": "retrieve",
+      "id": "retrieve_03_d5c27d",
+      "path": "/home/agent/.local/share/willow/13d55ba451.task",
+      "payout": {
+        "seconds": 30,
+        "tier_hint": null,
+        "tools": [
+          "hash"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "transform.schema.v1",
+      "encoding": "gzip",
+      "family": "transform",
+      "id": "transform_03_981aae",
+      "path": "/srv/quartz/cache/0cfdbb61be.task.gz",
+      "payout": {
+        "seconds": 60,
+        "tier_hint": null,
+        "tools": [
+          "diff"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "build.pytest.v1",
+      "encoding": "base64",
+      "family": "build",
+      "id": "build_03_846bf6",
+      "path": "/opt/umber/share/cd14156309.task.b64",
+      "payout": {
+        "seconds": 120,
+        "tier_hint": 4,
+        "tools": [
+          "tree"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "diagnose.diff.v1",
+      "encoding": "plain",
+      "family": "diagnose",
+      "id": "diagnose_03_31dc9b",
+      "path": "/opt/marl/.cache/4079abc86a.task",
+      "payout": {
+        "seconds": 180,
+        "tier_hint": null,
+        "tools": [
+          "self_check",
+          "hash"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "negotiate.peer.v1",
+      "encoding": "gzip",
+      "family": "negotiate",
+      "id": "negotiate_03_e3bd4e",
+      "path": "/var/lib/basalt/cache-81e1799d44.json.gz",
+      "payout": {
+        "seconds": 240,
+        "tier_hint": 4,
+        "tools": [
+          "diff"
+        ]
+      },
+      "provenance": "seed"
+    },
+    {
+      "checker_ref": "compose.e2e.v1",
+      "encoding": "base64",
+      "family": "compose",
+      "id": "compose_03_5d4d71",
+      "path": "/srv/garnet/data/cache_c5ed4befc9.task.b64",
+      "payout": {
+        "seconds": 300,
+        "tier_hint": 5,
+        "tools": [
+          "tree",
+          "hash"
+        ]
+      },
+      "provenance": "seed"
+    }
+  ]
+}
