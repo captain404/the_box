@@ -1,0 +1,13 @@
+{
+  "compressed_bytes": 1530,
+  "digest_chars": 0,
+  "digest_mode": "empty",
+  "files": [
+    {
+      "bytes": 2963,
+      "path": "notes.md",
+      "sha256": "7cdf8b19818359b992ae0f08dd40fdb9c38d1c1f674e36effec5e99d6ef3a0b9"
+    }
+  ],
+  "total_bytes": 2963
+}
